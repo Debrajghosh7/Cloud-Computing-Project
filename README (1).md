@@ -228,5 +228,5 @@ samples per source.
 
 ## Author
 
-**Subhadip Mandal**\
+**Debraj Ghosh**\
 Cloud Computing & Virtualization Project
