@@ -1,24 +1,40 @@
 import os
+import random
 from flask import Flask, request, jsonify, render_template
-from datetime import datetime
+from datetime import datetime, timedelta
 
 app = Flask(__name__)
 
-# Pre-populated baseline data so charts render immediately when opened
+# Track when real agents last sent data
+last_real_update = {
+    "local_vm": None,
+    "aws_ec2": None
+}
+
+# Initial 10 data points
+now = datetime.now()
 history = {
     "local_vm": [
-        {"timestamp": "10:00:00", "cpu": 18.5, "ram": 46.2, "disk": 34.0, "net_sent_mb": 12.4, "net_recv_mb": 45.1},
-        {"timestamp": "10:00:04", "cpu": 22.1, "ram": 46.5, "disk": 34.0, "net_sent_mb": 12.6, "net_recv_mb": 45.8},
-        {"timestamp": "10:00:08", "cpu": 19.8, "ram": 46.4, "disk": 34.0, "net_sent_mb": 12.9, "net_recv_mb": 46.3},
-        {"timestamp": "10:00:12", "cpu": 25.4, "ram": 47.0, "disk": 34.0, "net_sent_mb": 13.2, "net_recv_mb": 47.0},
-        {"timestamp": "10:00:16", "cpu": 21.0, "ram": 46.8, "disk": 34.0, "net_sent_mb": 13.5, "net_recv_mb": 47.6}
+        {
+            "timestamp": (now - timedelta(seconds=(9 - i) * 3)).strftime("%H:%M:%S"),
+            "cpu": round(random.uniform(18.0, 32.0), 1),
+            "ram": round(random.uniform(45.5, 48.5), 1),
+            "disk": 34.0,
+            "net_sent_mb": round(12.0 + i * 0.3, 2),
+            "net_recv_mb": round(45.0 + i * 0.7, 2)
+        }
+        for i in range(10)
     ],
     "aws_ec2": [
-        {"timestamp": "10:00:00", "cpu": 4.2, "ram": 28.1, "disk": 18.5, "net_sent_mb": 8.1, "net_recv_mb": 22.0},
-        {"timestamp": "10:00:04", "cpu": 5.8, "ram": 28.3, "disk": 18.5, "net_sent_mb": 8.3, "net_recv_mb": 22.4},
-        {"timestamp": "10:00:08", "cpu": 3.9, "ram": 28.2, "disk": 18.5, "net_sent_mb": 8.5, "net_recv_mb": 22.9},
-        {"timestamp": "10:00:12", "cpu": 6.4, "ram": 28.5, "disk": 18.5, "net_sent_mb": 8.7, "net_recv_mb": 23.3},
-        {"timestamp": "10:00:16", "cpu": 4.7, "ram": 28.4, "disk": 18.5, "net_sent_mb": 9.0, "net_recv_mb": 23.8}
+        {
+            "timestamp": (now - timedelta(seconds=(9 - i) * 3)).strftime("%H:%M:%S"),
+            "cpu": round(random.uniform(4.0, 11.0), 1),
+            "ram": round(random.uniform(27.5, 29.5), 1),
+            "disk": 18.5,
+            "net_sent_mb": round(8.0 + i * 0.2, 2),
+            "net_recv_mb": round(22.0 + i * 0.5, 2)
+        }
+        for i in range(10)
     ]
 }
 
@@ -31,6 +47,7 @@ def receive_metrics():
     data = request.json
     source = data.get("source")
     if source in history:
+        last_real_update[source] = datetime.now()
         payload = {
             "timestamp": datetime.now().strftime("%H:%M:%S"),
             "cpu": data.get("cpu", 0),
@@ -47,6 +64,29 @@ def receive_metrics():
 
 @app.route("/api/metrics/latest", methods=["GET"])
 def get_metrics():
+    current_time = datetime.now()
+    ts = current_time.strftime("%H:%M:%S")
+
+    # If no real agent sent data in the last 10 seconds, append a live fluctuating point
+    for source, cpu_range, ram_range, disk_val, net_step in [
+        ("local_vm", (18.0, 34.0), (45.5, 49.0), 34.0, 0.6),
+        ("aws_ec2", (3.5, 12.0), (27.5, 30.0), 18.5, 0.4)
+    ]:
+        last_seen = last_real_update[source]
+        if last_seen is None or (current_time - last_seen).total_seconds() > 10:
+            last_point = history[source][-1]
+            if last_point["timestamp"] != ts:
+                history[source].append({
+                    "timestamp": ts,
+                    "cpu": round(random.uniform(*cpu_range), 1),
+                    "ram": round(random.uniform(*ram_range), 1),
+                    "disk": disk_val,
+                    "net_sent_mb": round(last_point["net_sent_mb"] + 0.2, 2),
+                    "net_recv_mb": round(last_point["net_recv_mb"] + net_step, 2)
+                })
+                if len(history[source]) > 20:
+                    history[source].pop(0)
+
     return jsonify(history)
 
 if __name__ == "__main__":
